@@ -1,0 +1,59 @@
+diff --git a/common/tls/reality_client.go b/common/tls/reality_client.go
+index ca0e1e0..d09b166 100644
+--- a/common/tls/reality_client.go
++++ b/common/tls/reality_client.go
+@@ -115,16 +115,18 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	for _, extension := range uConn.Extensions {
+-		if ce, ok := extension.(*utls.SupportedCurvesExtension); ok {
+-			ce.Curves = common.Filter(ce.Curves, func(curveID utls.CurveID) bool {
+-				return curveID != utls.X25519MLKEM768
+-			})
+-		}
+-		if ks, ok := extension.(*utls.KeyShareExtension); ok {
+-			ks.KeyShares = common.Filter(ks.KeyShares, func(share utls.KeyShare) bool {
+-				return share.Group != utls.X25519MLKEM768
+-			})
++	if !realityHasHybridShares(uConn.Extensions) {
++		for _, extension := range uConn.Extensions {
++			if ce, ok := extension.(*utls.SupportedCurvesExtension); ok {
++				ce.Curves = common.Filter(ce.Curves, func(curveID utls.CurveID) bool {
++					return curveID != utls.X25519MLKEM768
++				})
++			}
++			if ks, ok := extension.(*utls.KeyShareExtension); ok {
++				ks.KeyShares = common.Filter(ks.KeyShares, func(share utls.KeyShare) bool {
++					return share.Group != utls.X25519MLKEM768
++				})
++			}
+ 		}
+ 	}
+ 	err = uConn.BuildHandshakeState()
+@@ -211,6 +213,25 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
+ 	return &realityClientConnWrapper{uConn}, nil
+ }
+ 
++func realityHasHybridShares(extensions []utls.TLSExtension) bool {
++	var groupHybrid, groupX25519, shareHybrid, shareX25519 bool
++	for _, extension := range extensions {
++		switch ext := extension.(type) {
++		case *utls.SupportedCurvesExtension:
++			for _, group := range ext.Curves {
++				groupHybrid = groupHybrid || group == utls.X25519MLKEM768
++				groupX25519 = groupX25519 || group == utls.X25519
++			}
++		case *utls.KeyShareExtension:
++			for _, share := range ext.KeyShares {
++				shareHybrid = shareHybrid || (share.Group == utls.X25519MLKEM768 && len(share.Data) > 1)
++				shareX25519 = shareX25519 || (share.Group == utls.X25519 && len(share.Data) == 32)
++			}
++		}
++	}
++	return groupHybrid && groupX25519 && shareHybrid && shareX25519
++}
++
+ func realityClientFallback(ctx context.Context, uConn net.Conn, serverName string, fingerprint utls.ClientHelloID) {
+ 	defer uConn.Close()
+ 	client := &http.Client{

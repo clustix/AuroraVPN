@@ -1,0 +1,46 @@
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+**/build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Native builds
+**/target/
+native/upstream/
+
+# Compiled libraries
+app/libs/*.aar
+app/libs/*.jar
+app/src/main/jniLibs/
+*.apk
+*.aab
+
+# Signing keys
+signing/
+*.keystore
+*.jks
+*.p12
+*.pfx
+keystore.properties
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Internal documentation
+ASSETS.md
+BUILD_STATUS.md
+PROTOCOLS.md

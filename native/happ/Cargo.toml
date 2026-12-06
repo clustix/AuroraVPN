@@ -1,0 +1,16 @@
+[package]
+name = "aurora_happ"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21.1"
+hpwnr = { git = "https://github.com/Omegaplexx/hpwnr", rev = "e87e377bcb8a2980026d634463ddb148d5eedb1e" }
+
+[profile.release]
+lto = true
+strip = true
+panic = "unwind"
