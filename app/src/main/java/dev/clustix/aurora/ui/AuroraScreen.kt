@@ -59,7 +59,7 @@ private val AuroraTypography = Typography().run {
 }
 
 @Composable
-fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, chooseProfile: () -> Unit, chooseBackground: () -> Unit, exportSettings: () -> Unit, exportProgress: () -> Unit, importBackup: () -> Unit) {
+fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, chooseProfile: () -> Unit, chooseBackground: () -> Unit, exportSettings: () -> Unit, exportProgress: () -> Unit, importBackup: () -> Unit, openSite: (String) -> Unit) {
     val context = LocalContext.current
     val prefs by model.preferences.collectAsStateWithLifecycle()
     val subscriptions by model.subscriptions.collectAsStateWithLifecycle()
@@ -120,8 +120,8 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
                     snackbarHost = { SnackbarHost(snackbar) },
                     bottomBar = { AuroraNavigation(page) { page = it } }) { padding ->
                     Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-                        Header(page, onBack = { page = 3 }) { importing = true; model.importError.value = null }
-                        pageState.SaveableStateProvider(page) { Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pageState.SaveableStateProvider(page) { Column(Modifier.weight(1f).clipToBounds().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Header(page, onBack = { page = 3 }) { importing = true; model.importError.value = null }
                             Spacer(Modifier.height(2.dp))
                             when (page) {
                                 0 -> {
@@ -200,11 +200,11 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
                                         var visible by remember(sub.id) { mutableIntStateOf(30) }
                                         sub.servers.take(visible).forEach { server ->
                                             val chosen = selected?.id == server.id
-                                            TonalCard(onClick = { if (!active) model.select(server.id) }, selected = chosen) {
+                                            TonalCard(onClick = { if (status != TunnelStatus.Connecting && status != TunnelStatus.Disconnecting) model.select(server.id) }, selected = chosen) {
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                     TileIcon(if (chosen) Icons.Rounded.CheckCircle else Icons.Rounded.LocationOn)
                                                     Column(Modifier.weight(1f)) { Text(server.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(server.outbound["type"].toString().trim('"').uppercase(), color = scheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium) }
-                                                    RadioButton(selected = chosen, onClick = { model.select(server.id) }, enabled = !active)
+                                                    RadioButton(selected = chosen, onClick = { model.select(server.id) }, enabled = status != TunnelStatus.Connecting && status != TunnelStatus.Disconnecting)
                                                 }
                                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                                     val result = latency[server.id]
@@ -274,7 +274,7 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
                                 5 -> ProgressPage(usage, prefs, model)
                                 6 -> {
                                     SettingsBanner(SettingsDestination.Connection)
-                                    ConnectionSettings(prefs, model, active)
+                                    ConnectionSettings(prefs, model, active, openSite)
                                     TonalCard { SubscriptionRefreshSettings(prefs, model) }
                                 }
                                 7 -> {

@@ -67,7 +67,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refresh() = task { check(repository.refreshAll()) { "Не все подписки обновлены" }; message.value = "Подписки обновлены" }
     fun refreshOne(id: String) = task { repository.refreshOne(id); message.value = "Подписка обновлена" }
     fun remove(id: String) = task { repository.remove(id) }
-    fun select(id: String) { viewModelScope.launch { repository.preferences { it.copy(selected = id) } } }
+    fun select(id: String) { viewModelScope.launch {
+        val current = status.value
+        if (current == dev.clustix.aurora.data.TunnelStatus.Disconnecting || current == dev.clustix.aurora.data.TunnelStatus.Connecting) return@launch
+        if (repository.subscriptions.first().none { sub -> sub.servers.any { it.id == id } }) return@launch
+        if (repository.preferences.first().selected == id && (current != dev.clustix.aurora.data.TunnelStatus.Connected || TunnelRuntime.activeSession?.serverId == id)) return@launch
+        repository.preferences { it.copy(selected = id) }
+        if (current == dev.clustix.aurora.data.TunnelStatus.Connected) {
+            val context = getApplication<Application>()
+            runCatching { context.startService(android.content.Intent(context, dev.clustix.aurora.vpn.AuroraVpnService::class.java).setAction(dev.clustix.aurora.vpn.AuroraVpnService.ACTION_SWITCH).putExtra(dev.clustix.aurora.vpn.AuroraVpnService.EXTRA_SERVER, id)) }.onFailure { message.value = "Не удалось переключить сервер" }
+        }
+    } }
     fun accent(value: String) { viewModelScope.launch { repository.preferences { it.copy(accent = value) } } }
     val release = MutableStateFlow<dev.clustix.aurora.data.ReleaseInfo?>(null)
     val checkingRelease = MutableStateFlow(false)
@@ -106,6 +116,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun splitApp(value: String) { viewModelScope.launch { repository.preferences { it.copy(splitApps = if (value in it.splitApps) it.splitApps - value else it.splitApps + value) } } }
     fun autoApp(value: String) { viewModelScope.launch { repository.preferences { it.copy(autoApps = if (value in it.autoApps) it.autoApps - value else it.autoApps + value) } } }
     fun autoDisconnectOnExit(value: Boolean) { viewModelScope.launch { repository.preferences { it.copy(autoDisconnectOnExit = value) } } }
+    fun addSite(input: String) {
+        val domain = dev.clustix.aurora.data.normalizeSite(input) ?: run { message.value = "Введите корректный HTTPS-домен"; return }
+        viewModelScope.launch { repository.preferences { if (it.autoSites.size < 100) it.copy(autoSites = it.autoSites + domain) else it } }
+    }
+    fun removeSite(domain: String) { viewModelScope.launch { repository.preferences { it.copy(autoSites = it.autoSites - domain) } } }
     fun dismissAchievements(ids: Set<String>) { viewModelScope.launch {
         try { repository.markAchievementsSeen(ids) } catch (e: CancellationException) { throw e }
         catch (_: Exception) { message.value = "Не удалось сохранить отметку о достижении" }

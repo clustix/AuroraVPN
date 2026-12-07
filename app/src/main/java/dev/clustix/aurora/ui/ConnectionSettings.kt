@@ -58,13 +58,14 @@ private fun AppChoiceRow(pkg: String, label: String, checked: Boolean, enabled: 
 }
 
 @Composable
-internal fun ConnectionSettings(prefs: Preferences, model: MainViewModel, active: Boolean) {
+internal fun ConnectionSettings(prefs: Preferences, model: MainViewModel, active: Boolean, openSite: (String) -> Unit) {
     val context = LocalContext.current
     val apps = remember { context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         .map { it.activityInfo.packageName to it.loadLabel(context.packageManager).toString() }.filter { it.first != context.packageName }.distinctBy { it.first }.sortedBy { it.second.lowercase() } }
     var showSplit by remember { mutableStateOf(false) }
     var showAuto by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
+    var siteInput by remember { mutableStateOf("") }
     val monitoring by TunnelRuntime.autoMonitoring.collectAsState()
     fun startMonitor() {
         if (!hasUsageAccess(context) || VpnService.prepare(context) != null) return
@@ -117,6 +118,18 @@ internal fun ConnectionSettings(prefs: Preferences, model: MainViewModel, active
                     Text("Через 3 секунды вне выбранных приложений. Вручную подключённый VPN останется активным.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(prefs.autoDisconnectOnExit, model::autoDisconnectOnExit)
+            }
+            HorizontalDivider()
+            Text("Сайты с VPN", style = MaterialTheme.typography.titleMedium)
+            Text("Добавьте домен и нажмите «Открыть». Aurora подключит VPN перед запуском браузера. Адреса страниц в сторонних браузерах не отслеживаются.", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(siteInput, { siteInput = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Домен сайта") }, placeholder = { Text("example.org") }, singleLine = true)
+            FilledTonalButton({ model.addSite(siteInput); if (dev.clustix.aurora.data.normalizeSite(siteInput) != null) siteInput = "" }, enabled = siteInput.isNotBlank() && prefs.autoSites.size < 100, modifier = Modifier.fillMaxWidth()) { Text("Добавить сайт") }
+            prefs.autoSites.sorted().forEach { domain ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(domain, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton({ openSite(domain) }) { Text("Открыть") }
+                    TextButton({ model.removeSite(domain) }) { Text("Удалить") }
+                }
             }
         }
     }

@@ -23,7 +23,7 @@ fun compareReleaseVersions(a: String, b: String): Int? {
 
 data class ReleaseInfo(val tag: String, val newer: Boolean, val page: String)
 object GithubUpdates {
-    const val currentVersion = "1.0"
+    const val currentVersion = "1.1"
     const val repository = "clustix/AuroraVPN"
     const val repositoryUrl = "https://github.com/$repository"
     private val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).followRedirects(false).build()

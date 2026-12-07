@@ -24,6 +24,13 @@ import com.journeyapps.barcodescanner.ScanOptions
 
 class MainActivity : ComponentActivity() {
     private val model: MainViewModel by viewModels()
+    private var pendingSite: String? = null
+    private var siteJob: kotlinx.coroutines.Job? = null
+    private val sitePermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val domain = pendingSite; pendingSite = null
+        if (it.resultCode == RESULT_OK && domain != null) launchSite(domain)
+        else model.message.value = "Для открытия сайта нужно разрешение VPN"
+    }
     private val permission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == RESULT_OK) startTunnel() }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { togglePrepared() }
     private val qr = registerForActivityResult(ScanContract()) { result ->
@@ -50,7 +57,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { AuroraScreen(model, ::toggle, ::scanQr, { profileFile.launch(arrayOf("*/*")) }, { backgroundFile.launch(arrayOf("image/*")) }, { settingsExport.launch("aurora-settings.json") }, { progressExport.launch("aurora-progress.json") }, { backupImport.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) }
+        setContent { AuroraScreen(model, ::toggle, ::scanQr, { profileFile.launch(arrayOf("*/*")) }, { backgroundFile.launch(arrayOf("image/*")) }, { settingsExport.launch("aurora-settings.json") }, { progressExport.launch("aurora-progress.json") }, { backupImport.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, ::openSite) }
         if (savedInstanceState == null) accept(intent)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); accept(intent) }
@@ -89,6 +96,34 @@ class MainActivity : ComponentActivity() {
         if (request != null) permission.launch(request) else startTunnel()
     }
     private fun startTunnel() { ContextCompat.startForegroundService(this, Intent(this, AuroraVpnService::class.java)) }
+    private fun openSite(domain: String) {
+        if (siteJob?.isActive == true || pendingSite != null) return
+        val request = VpnService.prepare(this)
+        if (request != null) { pendingSite = domain; sitePermission.launch(request) } else launchSite(domain)
+    }
+    private fun launchSite(domain: String) {
+        siteJob = lifecycleScope.launch {
+            val repo = (application as AuroraApp).repository
+            val prefs = repo.preferences.first()
+            if (domain !in prefs.autoSites || dev.clustix.aurora.data.normalizeSite(domain) != domain) return@launch
+            if (prefs.splitMode != "all") { model.message.value = "Для запуска сайта выберите «Все приложения» в Split Tunneling"; return@launch }
+            if (repo.subscriptions.first().none { it.servers.isNotEmpty() }) { model.message.value = "Сначала добавьте сервер"; return@launch }
+            if (TunnelRuntime.status.value == TunnelStatus.Disconnecting) { model.message.value = "Дождитесь завершения переключения VPN"; return@launch }
+            try {
+                val needsStart = TunnelRuntime.status.value in listOf(TunnelStatus.Disconnected, TunnelStatus.Error)
+                if (needsStart) startTunnel() else startService(Intent(this@MainActivity, AuroraVpnService::class.java))
+                model.message.value = "Подключаем VPN для сайта"
+                val ready = withTimeoutOrNull(90_000L) {
+                    if (needsStart && withTimeoutOrNull(10_000L) { TunnelRuntime.status.first { it == TunnelStatus.Connecting || it == TunnelStatus.Connected } } == null) return@withTimeoutOrNull null
+                    TunnelRuntime.status.first { it != TunnelStatus.Connecting }
+                }
+                if (ready == TunnelStatus.Connected && TunnelRuntime.status.value == TunnelStatus.Connected && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://$domain/")).addCategory(Intent.CATEGORY_BROWSABLE))
+                } else model.message.value = "Сайт не открыт: VPN не подключён"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { model.message.value = "Не удалось открыть сайт через VPN" }
+        }
+    }
     private fun scanQr() {
         qr.launch(ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)

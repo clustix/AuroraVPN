@@ -21,6 +21,7 @@ object BackupCodec {
             "progress" -> { val p = requireNotNull(backup.progress); require(backup.settings == null); require(listOf(p.downloaded,p.uploaded,p.connectedMs,p.sessions,p.longestSessionMs,p.mascotGreetings,p.missionXp).all { it >= 0 }); require(p.days.size <= 30 && p.claimedMissions.size <= 100_000); p.days.forEach { LocalDate.parse(it.date); require(listOf(it.downloaded,it.uploaded,it.connectedMs,it.connections,it.greetings).all { v -> v >= 0 }) }; require(p.streak.length >= 0 && p.streak.best >= p.streak.length); if(p.streak.lastDate.isNotEmpty()) LocalDate.parse(p.streak.lastDate) }
             else -> error("Неизвестный тип копии")
         }
+        backup.settings?.let { p -> require(p.autoSites.size <= 100 && p.autoSites.all { normalizeSite(it) == it }) }
         return backup
     }
     fun merge(current: UsageStatistics, other: UsageStatistics): UsageStatistics {

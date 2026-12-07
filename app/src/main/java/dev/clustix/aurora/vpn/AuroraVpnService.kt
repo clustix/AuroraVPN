@@ -25,12 +25,15 @@ class AuroraVpnService : VpnService() {
     private var monitor: Job? = null
     private var monitorToken: Any? = null
     private var automaticConnection = false
+    private var pendingServer: String? = null
     private val main = Handler(Looper.getMainLooper())
     private var destroyed = false
     companion object {
         const val ACTION_STOP = "dev.clustix.aurora.STOP"
         const val ACTION_MONITOR = "dev.clustix.aurora.MONITOR_APPS"
         const val ACTION_STOP_MONITOR = "dev.clustix.aurora.STOP_MONITOR"
+        const val ACTION_SWITCH = "dev.clustix.aurora.SWITCH_SERVER"
+        const val EXTRA_SERVER = "server_id"
     }
     override fun onCreate() {
         super.onCreate()
@@ -43,10 +46,15 @@ class AuroraVpnService : VpnService() {
         }
         if (intent.action == ACTION_MONITOR) { enableMonitor(); return if (monitor != null) START_STICKY else START_NOT_STICKY }
         if (intent?.action == ACTION_STOP_MONITOR) { disableMonitor(); return START_NOT_STICKY }
+        if (intent.action == ACTION_SWITCH) {
+            val id = intent.getStringExtra(EXTRA_SERVER) ?: return START_NOT_STICKY
+            if (connection != null) { automaticConnection = false; pendingServer = id; requestStop(clearSwitch = false) }
+            return if (monitor != null) START_STICKY else START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP || intent?.action == "STOP") { requestStop(); return if (monitor != null) START_STICKY else START_NOT_STICKY }
         return startConnection()
     }
-    private fun startConnection(automatic: Boolean = false): Int {
+    private fun startConnection(automatic: Boolean = false, forcedServer: String? = null): Int {
         if (connection != null) { if (!automatic) automaticConnection = false; return if (monitor != null) START_STICKY else START_NOT_STICKY }
         try { startForeground(1, notification("Подключение…")) }
         catch (e: Exception) {
@@ -76,8 +84,8 @@ class AuroraVpnService : VpnService() {
                 val prefs = repository.preferences.first()
                 val selected = prefs.selected
                 val servers = repository.subscriptions.first().flatMap { it.servers }
-                val fallback = servers.firstOrNull { it.id == selected } ?: servers.firstOrNull() ?: error("Добавьте подписку")
-                val server = if (prefs.smartConnect) {
+                val fallback = if (forcedServer != null) servers.firstOrNull { it.id == forcedServer } ?: error("Сервер больше недоступен") else servers.firstOrNull { it.id == selected } ?: servers.firstOrNull() ?: error("Добавьте подписку")
+                val server = if (prefs.smartConnect && forcedServer == null) {
                     stage = "Smart Connect"
                     var best: Server? = null
                     var fastest = Long.MAX_VALUE
@@ -142,6 +150,14 @@ class AuroraVpnService : VpnService() {
             main.post {
                 if (connection === job) {
                     connection = null
+                    val nextServer = pendingServer
+                    pendingServer = null
+                    if (!destroyed && nextServer != null) {
+                        TunnelRuntime.traffic(Traffic())
+                        TunnelRuntime.log("Переключение сервера")
+                        startConnection(automaticConnection, nextServer)
+                        return@post
+                    }
                     automaticConnection = false
                     if (failed && TunnelRuntime.status.value != TunnelStatus.Disconnecting) TunnelRuntime.status(TunnelStatus.Error)
                     else {
@@ -159,7 +175,8 @@ class AuroraVpnService : VpnService() {
         job.start()
         return if (monitor != null) START_STICKY else START_NOT_STICKY
     }
-    private fun requestStop() {
+    private fun requestStop(clearSwitch: Boolean = true) {
+        if (clearSwitch) pendingServer = null
         val job = connection
         if (job == null) { if (monitor == null) stopSelf(); return }
         if (TunnelRuntime.status.value != TunnelStatus.Disconnecting) {
