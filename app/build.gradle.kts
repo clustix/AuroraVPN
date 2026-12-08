@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "dev.clustix.aurora"
     compileSdk = 35
-    defaultConfig { applicationId = "dev.clustix.aurora"; minSdk = 26; targetSdk = 35; versionCode = 26; versionName = "1.1"; ndk { abiFilters += "arm64-v8a" } }
+    defaultConfig { applicationId = "dev.clustix.aurora"; minSdk = 26; targetSdk = 35; versionCode = 28; versionName = "1.1"; ndk { abiFilters += "arm64-v8a" } }
     signingConfigs.getByName("debug") {
         storeFile = rootProject.file("signing/aurora-debug.keystore")
         storePassword = "android"

@@ -64,40 +64,41 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
     val prefs by model.preferences.collectAsStateWithLifecycle()
     val subscriptions by model.subscriptions.collectAsStateWithLifecycle()
     val status by model.status.collectAsStateWithLifecycle()
-    val traffic by model.traffic.collectAsStateWithLifecycle()
-    val usage by model.usage.collectAsStateWithLifecycle()
-    val logs by model.logs.collectAsStateWithLifecycle()
+    val usageState = model.usage.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
     val message by model.message.collectAsStateWithLifecycle()
     val incoming by MainActivity.incoming.collectAsStateWithLifecycle()
     val importResult by model.importResult.collectAsStateWithLifecycle()
     val importError by model.importError.collectAsStateWithLifecycle()
-    val latency by model.latency.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
     var page by rememberSaveable { mutableIntStateOf(0) }
+    val currentPage = page
     val pageState = rememberSaveableStateHolder()
-    BackHandler(enabled = page == 2 || SettingsDestination.forPage(page) != null) { page = 3 }
+    BackHandler(enabled = currentPage == 2 || SettingsDestination.forPage(currentPage) != null) { page = 3 }
     var importing by rememberSaveable { mutableStateOf(false) }
     var link by remember { mutableStateOf("") }
     var importSource by remember { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
-    val servers = subscriptions.flatMap { it.servers }
-    val selected = servers.firstOrNull { it.id == prefs.selected } ?: servers.firstOrNull()
+    val servers = remember(subscriptions) { subscriptions.flatMap { it.servers } }
+    val selected = remember(servers, prefs.selected) { servers.firstOrNull { it.id == prefs.selected } ?: servers.firstOrNull() }
     val active = status in listOf(TunnelStatus.Connected, TunnelStatus.Connecting, TunnelStatus.Disconnecting)
     val systemDark = isSystemInDarkTheme()
     val dark = when (prefs.themeMode) { "light" -> false; "dark", "oled" -> true; else -> systemDark }
     val modern = prefs.uiStyle == "modern"
-    val systemScheme = if (Build.VERSION.SDK_INT >= 31) {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val systemScheme = remember(context, dark, configuration) { if (Build.VERSION.SDK_INT >= 31) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else if (dark) darkColorScheme() else lightColorScheme()
-    val availableAccents = listOf(AccentOption("system", "Системный", systemScheme.primary)) + auroraAccents
+    } else if (dark) darkColorScheme() else lightColorScheme() }
+    val availableAccents = remember(systemScheme) { listOf(AccentOption("system", "Системный", systemScheme.primary)) + auroraAccents }
     val accent = availableAccents.firstOrNull { it.id == prefs.accent } ?: availableAccents.first()
-    val baseScheme = accentScheme(systemScheme, accent, dark)
-    val styledScheme = if (modern) modernScheme(baseScheme, dark) else baseScheme
-    val scheme = if (prefs.themeMode == "oled") oledScheme(styledScheme) else styledScheme
-    val pendingAwards = achievements.filter { it.unlocked(usage) && it.id !in usage.seenAchievements }
-    val nowSeconds by produceState(System.currentTimeMillis() / 1000L) {
-        while (true) { kotlinx.coroutines.delay(30_000); value = System.currentTimeMillis() / 1000L }
+    val scheme = remember(systemScheme, accent, dark, modern, prefs.themeMode) {
+        val base = accentScheme(systemScheme, accent, dark)
+        val styled = if (modern) modernScheme(base, dark) else base
+        if (prefs.themeMode == "oled") oledScheme(styled) else styled
+    }
+    val pendingAwards by remember(usageState) { derivedStateOf(structuralEqualityPolicy()) { val usage = usageState.value; achievements.filter { it.unlocked(usage) && it.id !in usage.seenAchievements } } }
+    val today by produceState(java.time.LocalDate.now()) {
+        while (true) { kotlinx.coroutines.delay(30_000); value = java.time.LocalDate.now() }
     }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); model.message.value = null } }
     LaunchedEffect(incoming) {
@@ -111,20 +112,31 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
         if (importResult == true) { importing = false; link = ""; importSource = ""; page = 1; model.importResult.value = null }
     }
     MaterialTheme(colorScheme = scheme, typography = if (modern) AuroraTypography.copy(headlineMedium = AuroraTypography.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)) else AuroraTypography) {
-        CompositionLocalProvider(LocalContentColor provides scheme.onBackground, LocalMascotGreeting provides model::greetMascot, LocalMascotCostume provides effectiveCostume(prefs.costume, java.time.Instant.ofEpochSecond(nowSeconds).atZone(java.time.ZoneId.systemDefault()).toLocalDate()), LocalModernUi provides modern) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onBackground, LocalMascotGreeting provides model::greetMascot, LocalMascotCostume provides effectiveCostume(prefs.costume, today), LocalModernUi provides modern) {
             Box(Modifier.fillMaxSize().background(scheme.background)) {
                 if (modern && prefs.themeMode != "oled") {
                     prefs.wallpaper?.let { AsyncImage(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop); Box(Modifier.matchParentSize().background(scheme.background.copy(alpha = .68f))) }
                 }
-                Scaffold(containerColor = if (modern) Color.Transparent else scheme.background, contentColor = scheme.onBackground,
-                    snackbarHost = { SnackbarHost(snackbar) },
-                    bottomBar = { AuroraNavigation(page) { page = it } }) { padding ->
-                    Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-                        pageState.SaveableStateProvider(page) { Column(Modifier.weight(1f).clipToBounds().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Header(page, onBack = { page = 3 }) { importing = true; model.importError.value = null }
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    bottomBar = { AuroraNavigation(currentPage) { page = it } },
+                    snackbarHost = { SnackbarHost(snackbar) }
+                ) { insets ->
+                    key(currentPage) {
+                        pageState.SaveableStateProvider(currentPage) {
+                        Column(
+                            Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)
+                                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Header(currentPage, onBack = { page = 3 }) { importing = true; model.importError.value = null }
                             Spacer(Modifier.height(2.dp))
-                            when (page) {
+                            when (currentPage) {
                                 0 -> {
+                                    val traffic by model.traffic.collectAsStateWithLifecycle()
+                                    val usage = usageState.value
                                     if (modern) ModernHome(status, traffic, selected, usage, { if (selected == null && !active) importing = true else toggle() }, { if (servers.isEmpty()) importing = true else page = 1 }, { page = 5 }, { page = 2 }) else {
                                     Hero(status, traffic.ping, selected != null, onClick = { if (selected == null && !active) importing = true else toggle() })
                                     TonalCard(onClick = { if (servers.isEmpty()) importing = true else page = 1 }) {
@@ -162,12 +174,15 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
                                         }
                                     }
                                     if (status == TunnelStatus.Error) TonalCard(onClick = { page = 2 }) {
+                                        val logs by model.logs.collectAsStateWithLifecycle()
                                         Text("Открыть диагностику подключения", color = scheme.error, style = MaterialTheme.typography.titleMedium)
                                         Text(logs.firstOrNull { it.error }?.text ?: "Подробности в журнале", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                                     }
                                     }
                                 }
                                 1 -> {
+                                    val latency by model.latency.collectAsStateWithLifecycle()
+                                    val nowSeconds by produceState(System.currentTimeMillis() / 1000L) { while (true) { kotlinx.coroutines.delay(30_000); value = System.currentTimeMillis() / 1000L } }
                                     MascotBanner("Выбери маршрут", if (servers.isEmpty()) "Добавь подписку — я помогу найти сервер." else "Доступно: ${ruCount(servers.size, "сервер", "сервера", "серверов")}. Проверь задержку и выбери свой.", R.drawable.mascot_guide, "Аврора показывает на серверы", variant = 2)
                                     if (servers.isNotEmpty()) SettingsSection("Карта серверов", "Страны из добавленных профилей", initiallyExpanded = true) { ServerCountryMap(servers, selected?.id, model::select) }
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -233,11 +248,13 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
                                     } }
                                 }
                                 2 -> {
+                                    val logs by model.logs.collectAsStateWithLifecycle()
                                     MascotBanner("На страже", if (logs.any { it.error }) "Посмотрим, что случилось с соединением." else "Я наблюдаю за событиями туннеля.", R.drawable.mascot_detective, "Аврора исследует журнал", variant = 1)
                                     val clipboard = LocalClipboardManager.current
                                     ActionButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(logs.joinToString("\n") { it.text })); model.message.value = "Журнал скопирован" }, enabled = logs.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Скопировать диагностику") }
                                     if (logs.isEmpty()) TonalCard { Text("Журнал пуст", style = MaterialTheme.typography.titleLarge); Text("События появятся после импорта или подключения.", color = scheme.onSurfaceVariant) }
-                                    logs.forEach { event ->
+                                    var visibleLogs by rememberSaveable { mutableIntStateOf(30) }
+                                    logs.take(visibleLogs).forEach { event ->
                                         TonalCard {
                                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                                 Icon(if (event.error) Icons.Rounded.Warning else Icons.Rounded.Info, null, tint = if (event.error) scheme.error else scheme.primary)
@@ -248,6 +265,7 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
                                             }
                                         }
                                     }
+                                    if (logs.size > visibleLogs) TextButton({ visibleLogs += 30 }, Modifier.fillMaxWidth()) { Text("Показать ещё") }
                                 }
                                 3 -> {
                                     MascotBanner("Твои настройки", "Настрой приложение под себя.", R.drawable.mascot_settings, "Аврора настраивает устройство")
@@ -270,8 +288,8 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
                                     SettingsSection("Обновления", "GitHub Releases") { TonalCard { UpdateSettings(model) } }
                                     SettingsSection("О приложении", "Версия и автор") { TonalCard { AboutSettings() } }
                                 }
-                                4 -> UsagePage(usage)
-                                5 -> ProgressPage(usage, prefs, model)
+                                4 -> UsagePage(usageState.value)
+                                5 -> ProgressPage(usageState.value, prefs, model)
                                 6 -> {
                                     SettingsBanner(SettingsDestination.Connection)
                                     ConnectionSettings(prefs, model, active, openSite)
@@ -307,7 +325,8 @@ fun AuroraScreen(model: MainViewModel, toggle: () -> Unit, scanQr: () -> Unit, c
                                 9 -> { SettingsBanner(SettingsDestination.Backup); TonalCard { BackupSettings(exportSettings, exportProgress, importBackup) } }
                             }
                             Spacer(Modifier.height(8.dp))
-                        } }
+                        }
+                        }
                     }
                 }
                 if (importing) ImportSheet(link, importSource, busy, importError,

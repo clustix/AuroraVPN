@@ -1,6 +1,5 @@
 package dev.clustix.aurora.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -76,6 +76,8 @@ private fun readMap(context: android.content.Context): List<CountryOutline> {
     }
 }
 
+@Volatile private var outlineCache: List<CountryOutline>? = null
+
 private fun CountryOutline.contains(point: Offset): Boolean {
     var inside = false
     for (ring in rings) {
@@ -91,11 +93,11 @@ private fun CountryOutline.contains(point: Offset): Boolean {
 
 @Composable
 internal fun ServerCountryMap(servers: List<Server>, selectedId: String?, selectServer: (String) -> Unit) {
-    val groups = remember(servers) { servers.groupBy { countryCode(it.name) } }
+    val groups by produceState(emptyMap<String?, List<Server>>(), servers) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { servers.groupBy { countryCode(it.name) } } }
     var selected by rememberSaveable { mutableStateOf<String?>(servers.firstOrNull { it.id == selectedId }?.let { countryCode(it.name) }) }
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val outlines by produceState(emptyList<CountryOutline>(), context) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { readMap(context) }.getOrDefault(emptyList()) } }
+    val outlines by produceState(outlineCache.orEmpty(), context) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { outlineCache ?: runCatching { readMap(context) }.getOrDefault(emptyList()).also { if (it.isNotEmpty()) outlineCache = it } } }
     val marks = remember(outlines, groups) { groups.keys.filterNotNull().mapNotNull { code -> mapCountries.firstOrNull { it.code == code } ?: outlines.firstOrNull { it.code == code }?.center } }
     val ocean = lerp(scheme.surfaceContainerLowest, scheme.primaryContainer, .22f)
     val land = lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, .18f)
@@ -104,20 +106,26 @@ internal fun ServerCountryMap(servers: List<Server>, selectedId: String?, select
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("${ruCount(groups.keys.count { it != null }, "страна", "страны", "стран")} · ${ruCount(servers.size, "профиль", "профиля", "профилей")}", style = MaterialTheme.typography.labelMedium, color = scheme.primary)
-            Canvas(Modifier.fillMaxWidth().aspectRatio(2.35f).clip(RoundedCornerShape(16.dp)).background(ocean).pointerInput(marks, outlines) { detectTapGestures { tap ->
+            Box(Modifier.fillMaxWidth().aspectRatio(2.35f).clip(RoundedCornerShape(16.dp)).background(ocean).pointerInput(marks, outlines, groups) { detectTapGestures { tap ->
                 val w = size.width.toFloat(); val h = size.height.toFloat()
                 val nearest = marks.minByOrNull { (project(it.longitude, it.latitude, w, h) - tap).getDistance() }
                 if (nearest != null && (project(nearest.longitude, nearest.latitude, w, h) - tap).getDistance() < 16.dp.toPx()) selected = nearest.code
                 else outlines.firstOrNull { it.code in groups && it.contains(Offset(tap.x / w * 360f - 180f, 85f - tap.y / h * 145f)) }?.let { selected = it.code }
-            } }) {
+            } }.drawWithCache {
+                val paths = outlines.associate { country -> country.code to Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    country.rings.forEach { ring -> ring.forEachIndexed { i, point -> val p = project(point.x, point.y, size.width, size.height); if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }; close() }
+                } }
+                val landPath = Path().apply { fillType = PathFillType.EvenOdd; paths.values.forEach { addPath(it) } }
+                val availablePath = Path().apply { fillType = PathFillType.EvenOdd; paths.filterKeys { it in groups }.values.forEach { addPath(it) } }
+                val stroke = Stroke(.45.dp.toPx())
+                onDrawBehind {
                 for (lon in -150..150 step 30) { val x = project(lon.toFloat(), 0f, size.width, size.height).x; drawLine(scheme.primary.copy(alpha = .08f), Offset(x, 0f), Offset(x, size.height), .5.dp.toPx()) }
                 for (lat in -30..60 step 30) { val y = project(0f, lat.toFloat(), size.width, size.height).y; drawLine(scheme.primary.copy(alpha = .08f), Offset(0f, y), Offset(size.width, y), .5.dp.toPx()) }
-                outlines.forEach { country ->
-                    val path = Path().apply { fillType = PathFillType.EvenOdd }
-                    country.rings.forEach { ring -> ring.forEachIndexed { i, point -> val p = project(point.x, point.y, size.width, size.height); if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }; path.close() }
-                    drawPath(path, when { country.code == selected -> scheme.primary; country.code in groups -> available; else -> land })
-                    drawPath(path, ocean.copy(alpha = .85f), style = Stroke(.45.dp.toPx()))
-                }
+                drawPath(landPath, land)
+                drawPath(availablePath, available)
+                paths[selected]?.let { drawPath(it, scheme.primary) }
+                drawPath(landPath, ocean.copy(alpha = .85f), style = stroke)
                 marks.sortedBy { it.code == selected }.forEach { country ->
                     val p = project(country.longitude, country.latitude, size.width, size.height)
                     val picked = country.code == selected
@@ -125,7 +133,8 @@ internal fun ServerCountryMap(servers: List<Server>, selectedId: String?, select
                     drawCircle(ocean, (if (picked) 6f else 4.5f).dp.toPx(), p)
                     drawCircle(scheme.primary, (if (picked) 4.5f else 3f).dp.toPx(), p)
                 }
-            }
+                }
+            })
             if (outlines.isEmpty()) Text("Карта загружается…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(available)); Text("Есть профили", style = MaterialTheme.typography.labelSmall)
@@ -136,9 +145,11 @@ internal fun ServerCountryMap(servers: List<Server>, selectedId: String?, select
                 if (null in groups) FilterChip(selected == "unknown", { selected = "unknown" }, { Text("Не указано · ${groups[null]?.size}") })
             }
             val current = if (selected == "unknown") groups[null] else groups[selected]
-            if (selected != null) current.orEmpty().forEach { server ->
+            var visible by rememberSaveable(selected) { mutableIntStateOf(12) }
+            if (selected != null) current.orEmpty().take(visible).forEach { server ->
                 FilledTonalButton({ selectServer(server.id) }, Modifier.fillMaxWidth()) { Text(if (server.id == selectedId) "✓ ${server.name}" else server.name) }
             }
+            if (selected != null && current.orEmpty().size > visible) TextButton({ visible += 12 }, Modifier.fillMaxWidth()) { Text("Показать ещё") }
             Text("Страны определяются по названиям и флагам профилей. Карта работает офлайн; доступность серверов не проверяется.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
     }

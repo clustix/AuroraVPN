@@ -5,7 +5,7 @@
 <h1 align="center">Aurora VPN</h1>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.0-2EA043">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.1-2EA043">
   <img alt="Android" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white">
   <img alt="sing-box" src="https://img.shields.io/badge/sing--box-1.12.0-00A8E8">
